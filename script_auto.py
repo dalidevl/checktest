@@ -13,90 +13,144 @@ def validate_email(email):
     return re.match(pattern, email) is not None
 
 def check_email_amazon(email):
-    url = "https://www.amazon.com/ap/signin"
+    """Check Amazon by attempting password reset"""
+    url = "https://www.amazon.com/ap/fp"
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Content-Type": "application/x-www-form-urlencoded"
     }
     data = {
         "email": email,
-        "password": "randompassword123!",
-        "rememberMe": "true"
+        "continue": "https://www.amazon.com/"
     }
     try:
         response = requests.post(url, headers=headers, data=data, timeout=10, allow_redirects=False)
-        if response.status_code == 302 and "ap/signin" not in response.headers.get("Location", ""):
+        # If email exists, Amazon shows a message about sending instructions
+        if response.status_code == 200 and ("sent" in response.text.lower() or "instructions" in response.text.lower()):
             return True
+        # Check for specific error messages indicating email doesn't exist
+        if response.status_code == 200 and "cannot find" in response.text.lower():
+            return False
     except:
         pass
     return False
 
 def check_email_paypal(email):
+    """Check PayPal by attempting login with wrong password"""
     url = "https://www.paypal.com/signin"
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Content-Type": "application/x-www-form-urlencoded"
     }
     data = {
         "login_email": email,
-        "login_password": "randompassword123!",
-        "submit": "Log In"
+        "login_password": "wrongpassword123"
     }
     try:
-        response = requests.post(url, headers=headers, data=data, timeout=10, allow_redirects=False)
-        if response.status_code == 302 and "webapps/hermes" in response.headers.get("Location", ""):
+        session = requests.Session()
+        # First get the login page to retrieve cookies/tokens
+        session.get(url, headers=headers, timeout=10)
+        response = session.post(url, headers=headers, data=data, timeout=10, allow_redirects=False)
+        
+        # If email exists, we get a password error, not an email error
+        if response.status_code == 400 or response.status_code == 401:
+            try:
+                resp_json = response.json()
+                if "PASSWORD" in str(resp_json) or "password" in str(resp_json).lower():
+                    return True
+                if "EMAIL" in str(resp_json) or "email" in str(resp_json).lower():
+                    return False
+            except:
+                pass
+        # If redirected after login attempt with wrong password, email exists
+        if response.status_code == 302:
             return True
     except:
         pass
     return False
 
 def check_email_apple(email):
-    url = "https://id.apple.com/account/validate"
+    """Check Apple ID by attempting password reset"""
+    url = "https://iforgot.apple.com/password/verify/appleid"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Content-Type": "application/json"
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "text/html,application/xhtml+xml"
     }
     data = {
-        "appleId": email,
-        "password": "randompassword123!"
+        "appleid": email,
+        "flow": "forgot"
     }
     try:
-        response = requests.post(url, headers=headers, json=data, timeout=10)
-        if response.status_code == 200 and "isValid" in response.text and "true" in response.text:
-            return True
+        response = requests.post(url, headers=headers, data=data, timeout=10, allow_redirects=False)
+        # Apple returns different responses based on whether the Apple ID exists
+        if response.status_code == 302 or response.status_code == 200:
+            location = response.headers.get("Location", "")
+            if "challenge" in location.lower() or "verify" in location.lower():
+                return True
+            if response.status_code == 200 and ("send" in response.text.lower() or "code" in response.text.lower()):
+                return True
     except:
         pass
     return False
 
 def check_email_netflix(email):
-    url = "https://www.netflix.com/login"
+    """Check Netflix by attempting password reset"""
+    url = "https://www.netflix.com/loginhelp"
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "application/json, text/javascript, */*"
     }
     data = {
-        "userLoginId": email,
-        "password": "randompassword123!"
+        "email": email,
+        "action": "send_email"
     }
     try:
         response = requests.post(url, headers=headers, data=data, timeout=10, allow_redirects=False)
+        # Netflix returns success if email exists
         if response.status_code == 200:
-            return True
+            try:
+                resp_json = response.json()
+                if resp_json.get("success") == True or "sent" in str(resp_json).lower():
+                    return True
+                if "not found" in str(resp_json).lower() or "doesn't exist" in str(resp_json).lower():
+                    return False
+            except:
+                pass
+            if "sent" in response.text.lower() or "email" in response.text.lower():
+                return True
     except:
         pass
     return False
 
 def check_email_spotify(email):
-    url = "https://accounts.spotify.com/api/login"
+    """Check Spotify by attempting password reset"""
+    url = "https://www.spotify.com/api/password-reset/request/"
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "application/json"
     }
     data = {
-        "username": email,
-        "password": "randompassword123!",
-        "type": "spinit"
+        "email": email
     }
     try:
         response = requests.post(url, headers=headers, data=data, timeout=10, allow_redirects=False)
+        # Spotify returns different status codes/messages based on email existence
         if response.status_code == 200:
-            return True
+            try:
+                resp_json = response.json()
+                if resp_json.get("status") == "success" or "sent" in str(resp_json).lower():
+                    return True
+                if "not found" in str(resp_json).lower() or "doesn't exist" in str(resp_json).lower():
+                    return False
+            except:
+                pass
+        # Sometimes returns 204 No Content for non-existent emails
+        if response.status_code == 204:
+            return False
     except:
         pass
     return False
